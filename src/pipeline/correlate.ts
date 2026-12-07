@@ -36,7 +36,7 @@ export function correlate(artifacts: Artifact[]): Artifact[] {
     for (const other of artifacts) {
       if (other.id === artifact.id) continue;
 
-      if (textMentionsId(textToSearch, other)) {
+      if (textMentionsId(textToSearch, artifact, other)) {
         related.add(other.id);
       }
 
@@ -46,7 +46,7 @@ export function correlate(artifacts: Artifact[]): Artifact[] {
         String(other.metadata.headRefName ?? ""),
       ].join(" ");
 
-      if (textMentionsId(otherText, artifact)) {
+      if (textMentionsId(otherText, other, artifact)) {
         related.add(other.id);
       }
     }
@@ -96,23 +96,41 @@ function extractIdentifiers(artifact: Artifact): string[] {
   return ids;
 }
 
-function textMentionsId(text: string, artifact: Artifact): boolean {
+/**
+ * Whether `text` (taken from `source`) refers to `artifact`.
+ */
+function textMentionsId(text: string, source: Artifact, artifact: Artifact): boolean {
   const externalId = artifact.externalId;
 
   // Direct mention of issue/PR number with # prefix
   if (artifact.connectorId === "github") {
     const repo = artifact.metadata.repository as string | undefined;
-    if (repo && text.includes(`${repo}#${externalId}`)) return true;
-    if (text.match(new RegExp(`#${externalId}\\b`))) return true;
+    if (repo && containsToken(text, `${repo}#${externalId}`)) return true;
+
+    // A bare "#123" written in another GitHub repository points at that
+    // repository's #123, not at this one.
+    const sourceRepo = source.metadata.repository as string | undefined;
+    const sameRepo = source.connectorId !== "github" || sourceRepo === repo;
+    if (sameRepo && containsToken(text, `#${externalId}`)) return true;
   }
 
   // Linear identifier (e.g., ENG-451)
   if (artifact.connectorId === "linear") {
-    if (text.includes(externalId)) return true;
+    if (containsToken(text, externalId)) return true;
   }
 
   // URL match
-  if (text.includes(artifact.sourceUrl)) return true;
+  if (containsToken(text, artifact.sourceUrl)) return true;
 
   return false;
+}
+
+/**
+ * Whether `token` appears in `text` as a whole word, so "ENG-1" does not match
+ * "ENG-12" and ".../issues/1" does not match ".../issues/12".
+ */
+function containsToken(text: string, token: string): boolean {
+  if (!token) return false;
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<!\\w)${escaped}(?!\\w)`).test(text);
 }
